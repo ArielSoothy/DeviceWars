@@ -40,19 +40,22 @@ device-battler/
 
 ## Game Mechanics
 ### Stat Conversion
-- **HP**: Storage size × 2 (e.g., 1TB = 2000 HP)
-- **Strength**: CPU cores × 10 × rank multiplier
-- **Defense**: Performance cores × 8
-- **Magic Power**: GPU cores × 8
-- **Speed**: CPU frequency × 10
-- **Mana**: RAM size × 10
+`src/lib/stats.js` maps each spec onto a narrow stat range on a log scale (`STAT_RANGES`), so every
+doubling of a spec is worth the same step.
+- **HP**: storage. **Regen**: storage speed
+- **Attack**: multi-core Geekbench. **Speed** (who strikes first, dodging): single-core Geekbench
+- **Defense**: performance cores, plus efficiency cores at half weight
+- **Magic Power**: GPU cores. **Magic Defense**: efficiency cores
+- **Mana**: RAM (a spell costs a flat 40)
+- **Cooling**: fanless starts strong and fades, tower starts slow and ramps up, fan is steady
+
+Balance target (24 Dec 2026, 1,000 simulated fights for each of the 351 pairs): the better device is the
+favourite, no pair is 99% certain, half of all fights last 7 rounds or fewer. Before this it was 92% of
+pairs. Re-measure after changing a range or adding a device far outside the current specs.
 
 ### Rank System
-Devices are ranked based on Geekbench scores:
-- **Archangel**: 3000+ (2.0× multiplier)
-- **Black Dragon**: 2800+ (1.9× multiplier)
-- **Titan**: 2600+ (1.8× multiplier)
-- ... down to **Skeleton**: <600 (0.7× multiplier)
+Ranks (Archangel ... Skeleton) come from the single-core Geekbench score. They set the title, the glow
+and the character picture only; they do not change the fight.
 
 ## Development Commands
 ```bash
@@ -113,8 +116,7 @@ The project automatically deploys to GitHub Pages via GitHub Actions:
 
 ### Current Status
 - **Deployment**: Auto-deploys to https://arielsoothy.github.io/DeviceWars/
-- **Layout**: In progress - debugging broken responsive layout
-- **Next Priority**: Fix viewport and container sizing issues
+- **Layout**: Works at 360, 390 and 1280 px wide. On phones both fighters sit side by side during a fight
 
 ## Future Enhancements
 - [ ] Add more device types (smartphones, tablets, gaming consoles)

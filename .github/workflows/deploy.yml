@@ -45,6 +45,7 @@ jobs:
           path: ./out
           
   deploy:
+    if: github.event_name == 'push' # pull requests only build
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

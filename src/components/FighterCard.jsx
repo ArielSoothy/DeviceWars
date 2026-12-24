@@ -5,12 +5,13 @@ import { Sword, Shield, Zap, ShieldCheck, Gauge, Heart } from 'lucide-react';
 import FighterCharacter from './FighterCharacter';
 import StatGrid from './StatGrid';
 import DeviceSelector from './DeviceSelector';
+import DamageNumber from './DamageNumber';
 import { COOLING_TYPES } from '@/data/devices';
 import { ARCHITECTURES } from '@/lib/stats';
 
 export default function FighterCard({
   device, playerNum, currentHP, currentMana,
-  isAttacking, isHit, onSelectDevice, isBattling,
+  strike, damages, onDamageShown, onSelectDevice, isBattling,
 }) {
   const position = playerNum === 1 ? 'left' : 'right';
 
@@ -55,13 +56,16 @@ export default function FighterCard({
         Player {playerNum}
       </div>
 
-      <FighterCharacter
-        character={device.character}
-        tier={device.tier}
-        isAttacking={isAttacking}
-        isHit={isHit}
-        position={position}
-      />
+      <div className="fighter-stage">
+        <FighterCharacter
+          character={device.character}
+          tier={device.tier}
+          isAttacking={strike?.attackerNum === playerNum}
+          isHit={strike?.defenderNum === playerNum && !strike.isDodged}
+          position={position}
+        />
+        <DamageNumber damages={damages} onShown={onDamageShown} />
+      </div>
 
       <div className="fighter-info">
         <div className="device-name">{device.name}</div>
@@ -78,6 +82,14 @@ export default function FighterCard({
             </span>
           )}
         </div>
+        <button
+          type="button"
+          className="change-device"
+          onClick={() => onSelectDevice(null, playerNum)}
+          disabled={isBattling}
+        >
+          Change device
+        </button>
       </div>
 
       <div className="vital-stats">

@@ -1,133 +1,78 @@
 import { getThermalMultiplier } from './stats';
 
-export function calculateDamage(attacker, defender, currentMana, thermalMult, isSpellAttack = false) {
-  if (isSpellAttack) {
-    const manaCost = Math.floor(attacker.spellPower * 0.3);
-    if (currentMana < manaCost) {
-      return {
-        damage: 0, isDodged: false, isCritical: false,
-        manaCost: 0, defenseBlocked: 0, type: 'spell-failed',
-      };
-    }
-    const baseDamage = (attacker.spellPower * 0.8 * thermalMult) + (attacker.maxMana * 0.2);
-    const defense = defender.magicDefense * 0.5;
-    const isCritical = Math.random() < 0.25;
-    const finalDamage = Math.max(1, Math.floor((baseDamage - defense) * (isCritical ? 1.8 : 1)));
-    return {
-      damage: finalDamage, isDodged: false, isCritical,
-      manaCost, defenseBlocked: Math.floor(defense), type: 'spell',
-    };
+const SPELL_COST = 40;
+const SPELL_CHANCE = 0.4;
+const DAMAGE_SPREAD = 0.5; // every hit lands between 50% and 150% of its power
+const CRIT_CHANCE = 0.22;
+const CRIT_MULTIPLIER = 2;
+
+function dodgeChance(attacker, defender) {
+  return Math.max(0.02, Math.min(0.25, 0.06 + (defender.speed - attacker.speed) * 0.004));
+}
+
+function rollAttack(attacker, defender, mana, thermal) {
+  const isSpell = mana >= SPELL_COST && Math.random() < SPELL_CHANCE;
+  const type = isSpell ? 'spell' : 'physical';
+
+  // Spells never miss; that is what the mana pays for.
+  if (!isSpell && Math.random() < dodgeChance(attacker, defender)) {
+    return { type, damage: 0, isDodged: true, isCritical: false, manaCost: 0, defenseBlocked: 0 };
   }
 
-  const baseDamage = (attacker.strength * 0.6 * thermalMult) + (attacker.speed * 0.2);
-  const defense = defender.physicalDefense * 0.4;
-  const dodgeChance = Math.max(0, Math.min(0.5, (defender.speed - attacker.speed) * 0.01));
+  const power = isSpell ? attacker.spellPower : attacker.strength;
+  const defense = isSpell ? defender.magicDefense : defender.physicalDefense;
+  const isCritical = Math.random() < CRIT_CHANCE;
+  const luck = 1 - DAMAGE_SPREAD + Math.random() * 2 * DAMAGE_SPREAD;
+  const damage = Math.round(power * thermal * luck * (isCritical ? CRIT_MULTIPLIER : 1) - defense);
 
-  if (Math.random() < dodgeChance) {
-    return {
-      damage: 0, isDodged: true, isCritical: false,
-      manaCost: 0, defenseBlocked: 0, type: 'physical',
-    };
-  }
-
-  const isCritical = Math.random() < 0.2;
-  const finalDamage = Math.max(1, Math.floor((baseDamage - defense) * (isCritical ? 1.5 : 1)));
   return {
-    damage: finalDamage, isDodged: false, isCritical,
-    manaCost: 0, defenseBlocked: Math.floor(defense), type: 'physical',
+    type,
+    damage: Math.max(1, damage),
+    isDodged: false,
+    isCritical,
+    manaCost: isSpell ? SPELL_COST : 0,
+    defenseBlocked: defense,
   };
 }
 
-function processAttack(attacker, defender, attackerMana, thermalMult) {
-  const useSpell = attackerMana >= attacker.spellPower * 0.3 && Math.random() < 0.4;
-  return calculateDamage(attacker, defender, attackerMana, thermalMult, useSpell);
-}
+// Plays one round: both sides recover a little, then the faster one strikes
+// first. Every event carries hp/mana as they stand after it ([side 1, side 2]),
+// so the screen can play the strikes one by one.
+export function executeTurn({ fighter1, fighter2, hp, mana, round }) {
+  const fighters = [fighter1, fighter2];
+  const thermal = fighters.map(f => getThermalMultiplier(f.cooling, round));
+  let newHP = fighters.map((f, i) => Math.min(f.maxHP, hp[i] + f.hpRegen));
+  let newMana = fighters.map((f, i) => Math.min(f.maxMana, mana[i] + f.manaRegen));
 
-export function executeTurn({ fighter1, fighter2, hp1, hp2, mana1, mana2, round }) {
+  const speed = fighters.map((f, i) => f.speed * thermal[i]);
+  const first = speed[0] === speed[1] ? Number(Math.random() < 0.5) : Number(speed[1] > speed[0]);
+
   const events = [];
-
-  // Thermal multipliers — fanless burst early, tower ramps up
-  const thermal1 = getThermalMultiplier(fighter1.cooling, round);
-  const thermal2 = getThermalMultiplier(fighter2.cooling, round);
-
-  // Regeneration phase
-  let newHP1 = Math.min(fighter1.maxHP, hp1 + fighter1.hpRegen);
-  let newHP2 = Math.min(fighter2.maxHP, hp2 + fighter2.hpRegen);
-  let newMana1 = Math.min(fighter1.maxMana, mana1 + fighter1.manaRegen);
-  let newMana2 = Math.min(fighter2.maxMana, mana2 + fighter2.manaRegen);
-
-  // Determine turn order by speed (thermal affects speed too)
-  const spd1 = fighter1.speed * thermal1;
-  const spd2 = fighter2.speed * thermal2;
-  const fighter1First = spd1 > spd2 || (spd1 === spd2 && Math.random() < 0.5);
-
-  const first = fighter1First
-    ? { fighter: fighter1, num: 1, thermal: thermal1 }
-    : { fighter: fighter2, num: 2, thermal: thermal2 };
-  const second = fighter1First
-    ? { fighter: fighter2, num: 2, thermal: thermal2 }
-    : { fighter: fighter1, num: 1, thermal: thermal1 };
-
-  // First attacker strikes
-  const firstMana = first.num === 1 ? newMana1 : newMana2;
-  const attack1 = processAttack(first.fighter, second.fighter, firstMana, first.thermal);
-
-  if (attack1.type === 'spell' && attack1.manaCost > 0) {
-    if (first.num === 1) newMana1 -= attack1.manaCost;
-    else newMana2 -= attack1.manaCost;
-  }
-
-  events.push({
-    attacker: first.fighter.name,
-    attackerNum: first.num,
-    defender: second.fighter.name,
-    defenderNum: second.num,
-    thermal: Math.round(first.thermal * 100),
-    ...attack1,
-  });
-
-  if (!attack1.isDodged && attack1.damage > 0) {
-    if (second.num === 1) newHP1 = Math.max(0, newHP1 - attack1.damage);
-    else newHP2 = Math.max(0, newHP2 - attack1.damage);
-  }
-
-  // Check if defender died
-  const defenderHP = second.num === 1 ? newHP1 : newHP2;
-  if (defenderHP <= 0) {
-    events.push({ type: 'victory', attacker: first.fighter.name, attackerNum: first.num });
-    return { hp1: newHP1, hp2: newHP2, mana1: newMana1, mana2: newMana2, events, winner: first.num };
-  }
-
-  // Second attacker counter-strikes
-  const secondMana = second.num === 1 ? newMana1 : newMana2;
-  const attack2 = processAttack(second.fighter, first.fighter, secondMana, second.thermal);
-
-  if (attack2.type === 'spell' && attack2.manaCost > 0) {
-    if (second.num === 1) newMana1 -= attack2.manaCost;
-    else newMana2 -= attack2.manaCost;
-  }
-
-  events.push({
-    attacker: second.fighter.name,
-    attackerNum: second.num,
-    defender: first.fighter.name,
-    defenderNum: first.num,
-    thermal: Math.round(second.thermal * 100),
-    ...attack2,
-  });
-
-  if (!attack2.isDodged && attack2.damage > 0) {
-    if (first.num === 1) newHP1 = Math.max(0, newHP1 - attack2.damage);
-    else newHP2 = Math.max(0, newHP2 - attack2.damage);
-  }
-
-  // Check if first attacker died from counter
-  const firstHP = first.num === 1 ? newHP1 : newHP2;
   let winner = null;
-  if (firstHP <= 0) {
-    winner = second.num;
-    events.push({ type: 'victory', attacker: second.fighter.name, attackerNum: second.num });
+
+  for (const a of [first, 1 - first]) {
+    const d = 1 - a;
+    const attack = rollAttack(fighters[a], fighters[d], newMana[a], thermal[a]);
+
+    newHP = newHP.map((v, i) => (i === d ? Math.max(0, v - attack.damage) : v));
+    newMana = newMana.map((v, i) => (i === a ? v - attack.manaCost : v));
+
+    events.push({
+      ...attack,
+      attacker: fighters[a].name,
+      attackerNum: a + 1,
+      defender: fighters[d].name,
+      defenderNum: d + 1,
+      hp: newHP,
+      mana: newMana,
+    });
+
+    if (newHP[d] === 0) {
+      winner = a + 1;
+      events.push({ type: 'victory', attacker: fighters[a].name, attackerNum: a + 1, hp: newHP, mana: newMana });
+      break;
+    }
   }
 
-  return { hp1: newHP1, hp2: newHP2, mana1: newMana1, mana2: newMana2, events, winner };
+  return { hp: newHP, mana: newMana, events, winner };
 }

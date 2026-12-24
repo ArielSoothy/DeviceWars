@@ -9,9 +9,6 @@ function formatLogEntry(event) {
   if (event.isDodged) {
     return { text: `${event.defender} dodged the attack!`, dotClass: 'dodge' };
   }
-  if (event.type === 'spell-failed') {
-    return { text: `${event.attacker} tried to cast a spell but lacked mana!`, dotClass: 'spell' };
-  }
 
   const action = event.type === 'spell' ? 'cast a spell for' : 'dealt';
   const dmgClass = event.type === 'spell' ? 'log-spell-damage' : 'log-damage';
