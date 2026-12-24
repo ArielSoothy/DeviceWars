@@ -28,31 +28,54 @@ export function calculateRank(geekbench) {
   return RANKS.find(r => geekbench >= r.minScore) || RANKS[RANKS.length - 1];
 }
 
+// Each stat has a floor and a ceiling. Specs move it between the two on a log
+// scale, so every doubling of a spec is worth the same step. Without this, a
+// 4TB laptop had 60x the HP of a Switch and 92% of matchups were decided
+// before the first hit. Keep the ranges narrow: small gaps add up over a fight.
+const STAT_RANGES = {
+  //                 weakest, strongest spec   lowest, highest stat
+  maxHP:            { spec: [64, 4000],        stat: [740, 840] },
+  hpRegen:          { spec: [0.4, 12],         stat: [2, 6] },
+  strength:         { spec: [1200, 28000],     stat: [88, 102] },
+  physicalDefense:  { spec: [8, 40],           stat: [12, 20] },
+  speed:            { spec: [400, 3900],       stat: [40, 70] },
+  maxMana:          { spec: [4, 192],          stat: [80, 160] },
+  spellPower:       { spec: [2, 170],          stat: [105, 130] },
+  magicDefense:     { spec: [1, 17],           stat: [8, 16] },
+};
+
+function specToStat(name, spec) {
+  const { spec: [weakest, strongest], stat: [lowest, highest] } = STAT_RANGES[name];
+  const position = Math.log(spec / weakest) / Math.log(strongest / weakest);
+  return Math.round(lowest + (highest - lowest) * Math.max(0, Math.min(1, position)));
+}
+
 export function calculateStats(device) {
   const rank = calculateRank(device.geekbench);
+  const efficiencyCores = device.efficiencyCores || 0;
   return {
-    // HP from storage — phones are fragile, desktops are tanky
-    maxHP: Math.floor(device.storage * 2),
-    hpRegen: Math.floor(device.storageSpeed * 2),
+    // HP from storage, regen from how fast that storage is
+    maxHP: specToStat('maxHP', device.storage),
+    hpRegen: specToStat('hpRegen', device.storageSpeed),
 
     // ATK from multi-core benchmark — total combat power
-    strength: Math.floor(device.geekbenchMulti / 100),
+    strength: specToStat('strength', device.geekbenchMulti),
 
-    // DEF from core architecture — P-cores block hard, E-cores help
-    physicalDefense: Math.floor((device.performanceCores * 8) + ((device.efficiencyCores || 0) * 4)),
+    // DEF from cores — P-cores block hard, E-cores help half as much
+    physicalDefense: specToStat('physicalDefense', device.performanceCores * 2 + efficiencyCores),
 
-    // SPD from single-core benchmark — reflexes, initiative
-    speed: Math.floor(device.geekbench / 50),
+    // SPD from single-core benchmark — who strikes first, and dodging
+    speed: specToStat('speed', device.geekbench),
 
-    // Mana from RAM — your spell resource pool
-    maxMana: Math.floor(device.ram * 10),
-    manaRegen: Math.floor(device.ramSpeed * 2),
+    // Mana from RAM — how many spells you can afford
+    maxMana: specToStat('maxMana', device.ram),
+    manaRegen: Math.round(device.ramSpeed),
 
     // Spell Power from GPU — magic damage
-    spellPower: Math.floor(device.gpu * 8),
+    spellPower: specToStat('spellPower', device.gpu),
 
-    // Magic defense from efficiency cores (background resilience)
-    magicDefense: Math.floor((device.efficiencyCores || 0) * 10),
+    // Magic defense from efficiency cores (+1: some chips have none)
+    magicDefense: specToStat('magicDefense', efficiencyCores + 1),
 
     // Thermal / Endurance — determines combat modifier over time
     cooling: device.cooling || 'fan',
@@ -67,17 +90,16 @@ export function calculateStats(device) {
   };
 }
 
-// Returns ATK/SPD/MAG multiplier for a given round based on cooling type
-// fanless:  120% rounds 1-4, then -5% per round (min 60%)
-// fan:      100% always
-// tower:    90% round 1, +3% per round (max 120%)
+// Returns the ATK/SPD/MAG multiplier for a round (first round = 1).
+// fanless:  118% for 4 rounds, then -8% per round (min 80%)
+// fan:      107% always
+// tower:    88% at the start, +4% per round (max 120%)
 export function getThermalMultiplier(cooling, round) {
   if (cooling === 'fanless') {
-    if (round <= 4) return 1.2;
-    return Math.max(0.6, 1.2 - (round - 4) * 0.05);
+    return round <= 4 ? 1.18 : Math.max(0.8, 1.18 - (round - 4) * 0.08);
   }
   if (cooling === 'tower') {
-    return Math.min(1.2, 0.9 + round * 0.03);
+    return Math.min(1.2, 0.88 + (round - 1) * 0.04);
   }
-  return 1.0; // fan-cooled: steady
+  return 1.07;
 }

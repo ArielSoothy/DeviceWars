@@ -4,167 +4,128 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import FighterCard from './FighterCard';
 import BattleControls from './BattleControls';
 import BattleLog from './BattleLog';
-import DamageNumber from './DamageNumber';
 import deviceDatabase from '@/data/devices';
 import { calculateStats } from '@/lib/stats';
 import { executeTurn } from '@/lib/battle-engine';
 
+const FIRST_STRIKE_AT = 500;
+const STRIKE_GAP = 800;
+const STRIKE_ANIMATION = 450;
+
 export default function BattleArena() {
-  const [fighter1, setFighter1] = useState(null);
-  const [fighter2, setFighter2] = useState(null);
-  const [hp1, setHP1] = useState(0);
-  const [hp2, setHP2] = useState(0);
-  const [mana1, setMana1] = useState(0);
-  const [mana2, setMana2] = useState(0);
+  // Index 0 is player 1, index 1 is player 2.
+  const [fighters, setFighters] = useState([null, null]);
+  const [hp, setHP] = useState([0, 0]);
+  const [mana, setMana] = useState([0, 0]);
   const [isBattling, setIsBattling] = useState(false);
   const [winner, setWinner] = useState(null);
   const [battleLog, setBattleLog] = useState([]);
-  const [round, setRound] = useState(0);
+  const [round, setRound] = useState(1);
   const [damages, setDamages] = useState([]);
-  const [attackState, setAttackState] = useState({ a1: false, a2: false, h1: false, h2: false });
+  const [strike, setStrike] = useState(null);
 
-  const eventIdRef = useRef(0);
-  const damageIdRef = useRef(0);
+  const idRef = useRef(0);
 
-  // Use refs to always have current values in the battle loop
-  const hp1Ref = useRef(hp1);
-  const hp2Ref = useRef(hp2);
-  const mana1Ref = useRef(mana1);
-  const mana2Ref = useRef(mana2);
-
-  useEffect(() => { hp1Ref.current = hp1; }, [hp1]);
-  useEffect(() => { hp2Ref.current = hp2; }, [hp2]);
-  useEffect(() => { mana1Ref.current = mana1; }, [mana1]);
-  useEffect(() => { mana2Ref.current = mana2; }, [mana2]);
-
-  const selectDevice = useCallback((deviceName, position) => {
-    const raw = deviceDatabase[deviceName];
-    if (!raw) return;
-    const stats = calculateStats(raw);
-    const device = { name: deviceName, ...raw, ...stats };
-
-    if (position === 1) {
-      setFighter1(device);
-      setHP1(device.maxHP);
-      setMana1(device.maxMana);
-    } else {
-      setFighter2(device);
-      setHP2(device.maxHP);
-      setMana2(device.maxMana);
-    }
+  // Both sides start (or go back to) full health.
+  const resetFight = useCallback((nextFighters) => {
+    setHP(nextFighters.map(f => f?.maxHP ?? 0));
+    setMana(nextFighters.map(f => f?.maxMana ?? 0));
     setWinner(null);
     setBattleLog([]);
+    setDamages([]);
+    setStrike(null);
+    setRound(1);
   }, []);
 
+  // Pass null as the name to go back to the device list.
+  const selectDevice = useCallback((deviceName, position) => {
+    const raw = deviceDatabase[deviceName];
+    const device = raw ? { name: deviceName, ...raw, ...calculateStats(raw) } : null;
+    const next = fighters.map((f, i) => (i === position - 1 ? device : f));
+    setFighters(next);
+    resetFight(next);
+  }, [fighters, resetFight]);
+
   const startBattle = useCallback(() => {
-    if (!fighter1 || !fighter2 || isBattling) return;
+    if (!fighters[0] || !fighters[1] || isBattling) return;
+    resetFight(fighters);
     setIsBattling(true);
-    setWinner(null);
-    setRound(0);
-    setHP1(fighter1.maxHP);
-    setHP2(fighter2.maxHP);
-    setMana1(fighter1.maxMana);
-    setMana2(fighter2.maxMana);
-    setDamages([]);
-    setBattleLog([]);
-  }, [fighter1, fighter2, isBattling]);
+  }, [fighters, isBattling, resetFight]);
+
+  // One effect run = one round. The strikes are shown one after the other, so
+  // hp and mana change during the round; the round itself is worked out once,
+  // from the values it started with.
+  const vitalsRef = useRef({ hp, mana });
+  useEffect(() => { vitalsRef.current = { hp, mana }; }, [hp, mana]);
 
   useEffect(() => {
-    if (!isBattling || !fighter1 || !fighter2) return;
+    if (!isBattling) return;
 
-    const timeout = setTimeout(() => {
-      const result = executeTurn({
-        fighter1, fighter2,
-        hp1: hp1Ref.current, hp2: hp2Ref.current,
-        mana1: mana1Ref.current, mana2: mana2Ref.current,
-        round,
-      });
+    const result = executeTurn({
+      fighter1: fighters[0], fighter2: fighters[1],
+      ...vitalsRef.current, round,
+    });
+    const strikes = result.events.filter(e => e.type !== 'victory');
+    const victory = result.events.find(e => e.type === 'victory');
 
-      const newEvents = result.events.map(e => ({
-        ...e,
-        id: `evt-${eventIdRef.current++}`,
-      }));
+    const timers = strikes.map((event, i) => setTimeout(() => {
+      const isLast = i === strikes.length - 1;
+      const shown = isLast && victory ? [event, victory] : [event];
 
-      // Animate first attack event
-      const firstEvent = newEvents.find(e => e.type !== 'victory');
-      if (firstEvent) {
-        const isP1Attacking = firstEvent.attackerNum === 1;
-        setAttackState({
-          a1: isP1Attacking,
-          a2: !isP1Attacking,
-          h1: !isP1Attacking && !firstEvent.isDodged,
-          h2: isP1Attacking && !firstEvent.isDodged,
-        });
+      setHP(event.hp);
+      setMana(event.mana);
+      setStrike(event);
+      setBattleLog(prev => [...prev, ...shown.map(e => ({ ...e, id: `evt-${idRef.current++}` }))]);
+      setDamages(prev => [...prev, { ...event, id: `dmg-${idRef.current++}` }]);
 
-        // Floating damage number
-        if (!firstEvent.isDodged && firstEvent.damage > 0) {
-          const dmgId = `dmg-${damageIdRef.current++}`;
-          setDamages(prev => [...prev, {
-            id: dmgId,
-            value: firstEvent.damage,
-            type: firstEvent.type,
-            isCritical: firstEvent.isCritical,
-            isDodged: false,
-            x: isP1Attacking ? '70%' : '30%',
-            y: '20%',
-            onComplete: (id) => setDamages(p => p.filter(d => d.id !== id)),
-          }]);
-        }
-
-        setTimeout(() => setAttackState({ a1: false, a2: false, h1: false, h2: false }), 400);
-      }
-
-      // Batch state updates from pure function result
-      setHP1(result.hp1);
-      setHP2(result.hp2);
-      setMana1(result.mana1);
-      setMana2(result.mana2);
-      setBattleLog(prev => [...prev, ...newEvents]);
-      setRound(prev => prev + 1);
-
-      if (result.winner) {
+      if (isLast && victory) {
         setIsBattling(false);
-        setWinner(result.winner === 1 ? fighter1.name : fighter2.name);
+        setWinner(victory.attacker);
       }
-    }, 1500);
+    }, FIRST_STRIKE_AT + i * STRIKE_GAP));
 
-    return () => clearTimeout(timeout);
-  }, [isBattling, fighter1, fighter2, round]);
+    // Go back to rest between strikes, or the same move twice would not replay.
+    strikes.forEach((_, i) => timers.push(
+      setTimeout(() => setStrike(null), FIRST_STRIKE_AT + i * STRIKE_GAP + STRIKE_ANIMATION)
+    ));
+
+    if (!victory) {
+      timers.push(setTimeout(() => setRound(r => r + 1), FIRST_STRIKE_AT + strikes.length * STRIKE_GAP));
+    }
+
+    return () => timers.forEach(clearTimeout);
+  }, [isBattling, fighters, round]);
+
+  const removeDamage = useCallback((id) => {
+    setDamages(prev => prev.filter(d => d.id !== id));
+  }, []);
+
+  const card = (playerNum) => (
+    <FighterCard
+      device={fighters[playerNum - 1]}
+      playerNum={playerNum}
+      currentHP={hp[playerNum - 1]}
+      currentMana={mana[playerNum - 1]}
+      strike={strike}
+      damages={damages.filter(d => d.defenderNum === playerNum)}
+      onDamageShown={removeDamage}
+      onSelectDevice={selectDevice}
+      isBattling={isBattling}
+    />
+  );
 
   return (
-    <div style={{ position: 'relative' }}>
-      <div className="battle-arena">
-        <FighterCard
-          device={fighter1}
-          playerNum={1}
-          currentHP={hp1}
-          currentMana={mana1}
-          isAttacking={attackState.a1}
-          isHit={attackState.h1}
-          onSelectDevice={selectDevice}
-          isBattling={isBattling}
-        />
-
+    <div>
+      <div className={`battle-arena ${isBattling || winner ? 'in-fight' : ''}`}>
+        {card(1)}
         <BattleControls
           onStartBattle={startBattle}
-          canStart={!!fighter1 && !!fighter2}
+          canStart={!!fighters[0] && !!fighters[1]}
           isBattling={isBattling}
           winner={winner}
           round={round}
         />
-
-        <FighterCard
-          device={fighter2}
-          playerNum={2}
-          currentHP={hp2}
-          currentMana={mana2}
-          isAttacking={attackState.a2}
-          isHit={attackState.h2}
-          onSelectDevice={selectDevice}
-          isBattling={isBattling}
-        />
-
-        <DamageNumber damages={damages} />
+        {card(2)}
       </div>
 
       <BattleLog events={battleLog} />

@@ -28,7 +28,7 @@ export default function BattleControls({ onStartBattle, canStart, isBattling, wi
         ) : (
           <>
             <Sword size={16} />
-            Start Battle
+            {winner ? 'Fight Again' : 'Start Battle'}
           </>
         )}
       </button>
